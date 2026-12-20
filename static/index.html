@@ -317,13 +317,13 @@
                     outputDiv.textContent += text;
                     outputDiv.scrollTop = outputDiv.scrollHeight;
 
-                    const sandboxMatch = fullText.match(/\[\*\] Sandbox: (airlock-[a-f0-9]{32})/);
+                    const sandboxMatch = fullText.match(/^\[\*\] Sandbox: (airlock-[a-f0-9]{32})\n/m);
                     if (sandboxMatch) {
                         sandboxName = sandboxMatch[1];
                         stopButton.classList.remove('hidden');
                     }
                     if (!sessionOpened) {
-                         const match = fullText.match(/\[SUCCESS\] Session: (https?:\/\/[^\s]+)/);
+                         const match = fullText.match(/^\[SUCCESS\] Session: (https:\/\/[A-Za-z0-9-]+\.vercel\.run\/launch\/[A-Za-z0-9_-]+)\n/m);
                          if (match) {
                              const url = match[1];
                              sessionOpened = true; 
