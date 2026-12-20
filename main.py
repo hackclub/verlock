@@ -144,6 +144,10 @@ def get_slack_profile(slack_id: str):
     
     return {"id": slack_id, "display_name": slack_id, "image": None}
 
+def one_line(text):
+    """Collapse untrusted text so it cannot start its own stream line, such as a forged [SUCCESS] marker."""
+    return " ".join(str(text).split())
+
 def is_authorized(slack_id):
     return role_for(slack_id) is not None
 
@@ -719,7 +723,7 @@ async def auth_callback(request: Request):
         return RedirectResponse(url='/')
     except Exception as e:
         logger.exception("Auth failed")
-        return HTMLResponse(f"<h1>Auth Failed: {e}</h1>", status_code=400)
+        return HTMLResponse(f"<h1>Auth Failed: {html.escape(str(e))}</h1>", status_code=400)
 
 @app.get("/logout")
 async def logout(request: Request):
@@ -787,9 +791,9 @@ async def get_session(repo_url: str, region: str = "iad1", user: dict = Depends(
                         files_to_read = pre_analysis.get('files_to_read', [])
                         preloaded = pre_analysis.get('contents', {})
 
-                        yield f"\n[*] Detected Tech Stack: {tech_stack}\n"
+                        yield f"\n[*] Detected Tech Stack: {one_line(tech_stack)}\n"
                     except Exception as e:
-                        yield f"[!] Pre-analysis failed: {e}\n"
+                        yield f"[!] Pre-analysis failed: {one_line(e)}\n"
                         if isinstance(e, AIRequestError) and e.status in {400, 401, 403, 404}:
                             return
                         # Fallback defaults
@@ -801,7 +805,7 @@ async def get_session(repo_url: str, region: str = "iad1", user: dict = Depends(
                     # Fetch extra files
                     additional_content = ""
                     if files_to_read:
-                        yield f"[*] Reading: {', '.join(files_to_read)}...\n"
+                        yield f"[*] Reading: {one_line(', '.join(map(str, files_to_read)))}...\n"
                         file_contents = []
                         max_total_chars = 4000
                         max_per_file = max_total_chars // len(files_to_read) if files_to_read else 4000
@@ -838,9 +842,9 @@ async def get_session(repo_url: str, region: str = "iad1", user: dict = Depends(
                                 elif isinstance(chunk, dict) and chunk['type'] == 'result':
                                     script, html, final_tech_stack, summary = chunk['data']
 
-                        yield f"\n[*] AI Summary: {summary}\n"
+                        yield f"\n[*] AI Summary: {one_line(summary)}\n"
                     except Exception as e:
-                        yield f"[!] AI Analysis failed: {e}\n"
+                        yield f"[!] AI Analysis failed: {one_line(e)}\n"
                         return
 
                     async for msg in create_vercel_session_generator(repo_url_final, script, html, user['slack_id'], reservation, ownership):
@@ -849,7 +853,7 @@ async def get_session(repo_url: str, region: str = "iad1", user: dict = Depends(
                     reservation["delivered"] = True
 
             except Exception as e:
-                yield f"\n[ERROR] {e}\n"
+                yield f"\n[ERROR] {one_line(e)}\n"
 
     return StreamingResponse(process_stream(), media_type="text/plain", headers={"Cache-Control": "no-store"})
 
