@@ -103,7 +103,8 @@ class RoleUpdate(BaseModel):
 # Initialize FastAPI
 app = FastAPI()
 app.add_middleware(VercelIdentityMiddleware)
-app.add_middleware(SessionMiddleware, secret_key=APP_SECRET)
+app.add_middleware(SessionMiddleware, secret_key=APP_SECRET, https_only=bool(os.getenv("VERCEL")),
+                   max_age=7 * 24 * 60 * 60)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 # Initialize OAuth
@@ -145,7 +146,6 @@ def get_slack_profile(slack_id: str):
     return {"id": slack_id, "display_name": slack_id, "image": None}
 
 def one_line(text):
-    """Collapse untrusted text so it cannot start its own stream line, such as a forged [SUCCESS] marker."""
     return " ".join(str(text).split())
 
 def is_authorized(slack_id):
