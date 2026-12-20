@@ -23,7 +23,7 @@
     input,select { padding:10px 12px; border:1px solid #ccc; border-radius:4px; font:inherit; width:100%; background:#fff; color:#333; }
     input:focus,select:focus { outline:2px solid #338eda; outline-offset:1px; }
     label { font-size:14px; display:block; margin-bottom:6px; }
-    form { display:grid; grid-template-columns:minmax(160px,1fr) 160px auto; align-items:end; gap:12px; margin:24px 0 12px; }
+    form { display:grid; grid-template-columns:minmax(160px,1fr) 140px 100px auto; align-items:end; gap:12px; margin:24px 0 12px; }
     .message { font-size:14px; min-height:22px; margin:8px 0; } .message.error { color:#b52039; }
     .empty { padding:20px 0 4px; color:#666; }
     .sandbox { display:grid; grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr)); gap:20px; padding:18px 0; border-top:1px solid #eee; }
@@ -33,7 +33,7 @@
     .people { list-style:none; padding:0; margin:16px 0 0; }
     .person { display:flex; justify-content:space-between; align-items:center; gap:16px; border-top:1px solid #eee; padding:16px 0; }
     .person-details { min-width:0; } .person small { color:#666; display:block; margin-top:5px; overflow-wrap:anywhere; }
-    .person-actions { display:flex; align-items:center; gap:10px; } .person-actions select { width:130px; }
+    .person-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; } .person-actions select { width:130px; }
     .identity { display:flex; align-items:center; gap:12px; min-width:0; } .identity-text { min-width:0; }
     .identity strong a { color:inherit; text-decoration:none; } .identity strong a:hover { text-decoration:underline; }
     .identity .real-name { color:#666; font-weight:400; } .identity small { display:block; color:#666; margin-top:5px; overflow-wrap:anywhere; }
@@ -41,6 +41,15 @@
     .identity.compact { gap:8px; margin-top:8px; } .identity.compact .avatar { width:24px; height:24px; border-radius:6px; } .identity.compact small { margin-top:2px; }
     .slack-id { font-family:ui-monospace,monospace; } .unknown { color:#b52039 !important; }
     #slack-preview { min-height:24px; margin:0 0 4px; }
+    .badge.ok { background:#e6f6ec; color:#1a7f45; } .badge.warn { background:#fff6df; color:#8a5a00; } .badge.bad { background:#fff0f2; color:#b52039; }
+    .badges { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:6px; } .badges .badge { margin:0; }
+    .toolbar { display:flex; align-items:center; gap:8px; } .toolbar select { width:auto; }
+    .req { border-top:1px solid #eee; padding:16px 0; display:grid; gap:10px; }
+    .req-head { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; }
+    .req-meta { font-size:14px; display:grid; gap:4px; } .req-meta .note { white-space:pre-wrap; background:#f4f4f4; border-radius:4px; padding:6px 8px; overflow-wrap:anywhere; }
+    .req-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; } .req-actions input[type=number] { width:80px; } .req-actions select { width:auto; }
+    .add-inline { grid-template-columns:minmax(160px,1fr) auto; margin:16px 0 8px; }
+    .hq-seen { margin-top:12px; font-size:14px; }
     .badge { display:inline-block; margin:0 0 6px; padding:3px 8px; background:#eee; border-radius:12px; font-size:12px; }
     [hidden] { display:none !important; }
     :root { color-scheme:light dark; }
@@ -49,9 +58,11 @@
       .muted,.count,.empty,.sandbox small,.sandbox dt,.person small,.identity .real-name,.identity small { color:#a0a0a0; }
       button.secondary,.badge,.avatar { background:#3a3940; color:#e0e0e0; } button.danger { background:#4a1d26; color:#ff9aaa; }
       input,select { background:#1c1b20; color:#e0e0e0; border-color:#444; }
+      .badge.ok { background:#1d3a2a; color:#6fd59a; } .badge.warn { background:#3d3115; color:#f0c76a; } .badge.bad { background:#4a1d26; color:#ff9aaa; }
+      .req { border-top-color:#3a3940; } .req-meta .note { background:#1c1b20; }
       .sandbox,.person { border-top-color:#3a3940; } .message.error,.unknown { color:#ff7a8e !important; }
     }
-    @media(max-width:640px) { main { margin:24px auto; padding:0 16px; } section { padding:18px; } header { align-items:flex-start; } form { grid-template-columns:1fr 120px; } form button { grid-column:1/-1; } .sandbox { grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; } .sandbox .workspace { grid-column:1/-1; } .person { align-items:flex-start; flex-direction:column; gap:12px; } .person-actions { width:100%; } .person-actions select { flex:1; } }
+    @media(max-width:640px) { main { margin:24px auto; padding:0 16px; } section { padding:18px; } header { align-items:flex-start; } form { grid-template-columns:1fr 1fr; } form > div:first-child { grid-column:1/-1; } form button { grid-column:1/-1; } .req-head { flex-direction:column; } .sandbox { grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; } .sandbox .workspace { grid-column:1/-1; } .person { align-items:flex-start; flex-direction:column; gap:12px; } .person-actions { width:100%; } .person-actions select { flex:1; } }
   </style>
 </head>
 <body>
@@ -60,17 +71,35 @@
   <p id="access-message" role="status">Checking admin access…</p>
   <a id="login-link" href="/login" hidden>Log in with Hack Club</a>
   <div id="dashboard" hidden>
+    <section aria-labelledby="requests-heading">
+      <div class="section-heading"><h2 id="requests-heading">Access requests <span id="request-count" class="count"></span></h2><div class="toolbar"><label for="request-filter" class="muted" style="margin:0">Show</label><select id="request-filter" aria-label="Filter requests"><option value="pending">Pending</option><option value="">All</option><option value="approved">Approved</option><option value="rejected">Declined</option><option value="expired">Timed out</option><option value="cancelled">Cancelled</option></select><button id="refresh-requests" class="secondary" type="button">Refresh</button></div></div>
+      <p class="muted">People asking for access. Admins can decide any request or hand it to another approver.</p>
+      <p id="request-message" class="message" role="status"></p>
+      <div id="requests" aria-live="polite"></div>
+    </section>
     <section aria-labelledby="sandboxes-heading">
       <div class="section-heading"><h2 id="sandboxes-heading">Running sandboxes <span id="sandbox-count" class="count"></span></h2><button id="refresh-sandboxes" class="secondary" type="button">Refresh sandboxes</button></div>
       <p id="sandbox-message" class="message" role="status"></p>
       <div id="sandboxes" aria-live="polite"></div>
     </section>
+    <section aria-labelledby="hq-heading">
+      <div class="section-heading"><h2 id="hq-heading">HQ members <span id="hq-count" class="count"></span></h2><button id="refresh-hq" class="secondary" type="button">Refresh</button></div>
+      <p class="muted">Hack Club staff who can approve requests. Anyone who logs in with a verified @hackclub.com email also counts.</p>
+      <form id="add-hq" class="add-inline">
+        <div><label for="hq-slack-id">Slack member ID</label><input id="hq-slack-id" placeholder="U123456789" pattern="[UW][A-Z0-9]{5,31}" required autocomplete="off"></div>
+        <button type="submit">Add HQ member</button>
+      </form>
+      <p id="hq-message" class="message" role="status"></p>
+      <ul id="hq-members" class="people"></ul>
+      <div id="hq-seen" class="hq-seen" hidden></div>
+    </section>
     <section aria-labelledby="people-heading">
       <div class="section-heading"><h2 id="people-heading">People with access <span id="people-count" class="count"></span></h2><button id="refresh-people" class="secondary" type="button">Refresh people</button></div>
-      <p class="muted">Members can start review sessions. Admins also manage access and view running sandboxes.</p>
+      <p class="muted">Members can start review sessions. Admins also manage access and view running sandboxes. Leave Days empty for access that never expires.</p>
       <form id="add-person">
         <div><label for="slack-id">Slack member ID</label><input id="slack-id" name="slack_id" placeholder="U123456789" pattern="[UW][A-Z0-9]{5,31}" required autocomplete="off"></div>
         <div><label for="new-role">Role</label><select id="new-role"><option value="member">Member</option><option value="admin">Admin</option></select></div>
+        <div><label for="new-days">Days</label><input id="new-days" type="number" min="1" max="3650" placeholder="Never"></div>
         <button id="add-button" type="submit">Add person</button>
       </form>
       <div id="slack-preview" aria-live="polite"></div>
@@ -81,7 +110,8 @@
 </main>
 <script>
   const byId = id => document.getElementById(id);
-  let currentUser, people = [], peopleBusy = false, sandboxBusy = false;
+  let currentUser, people = [], peopleBusy = false, sandboxBusy = false, requestBusy = false, hqBusy = false, hq = {members:[],seen:{}};
+  const DAY = 86400000;
   function node(tag, text, className) { const el=document.createElement(tag); if(text !== undefined)el.textContent=text; if(className)el.className=className; return el; }
   const profiles=new Map();
   function lookup(id) {
@@ -141,6 +171,95 @@
     } catch(error) { message('sandbox-message',error.message,true); }
     finally { sandboxBusy=false; byId('refresh-sandboxes').disabled=false; }
   }
+  function fmt(iso) { const d=new Date(iso); return isNaN(d)?'':d.toLocaleString([],{dateStyle:'medium',timeStyle:'short'}); }
+  function fmtDay(iso) { const d=new Date(iso); return isNaN(d)?'':d.toLocaleDateString([],{dateStyle:'medium'}); }
+  function badge(text, kind) { return node('span',text,kind?'badge '+kind:'badge'); }
+  const statusBadge={pending:['Pending','warn'],approved:['Approved','ok'],rejected:['Declined','bad'],expired:['Timed out','bad'],cancelled:['Cancelled','']};
+  function chip(status) { const [t,k]=statusBadge[status]||[status,'']; return badge(t,k); }
+
+  async function refreshRequests() {
+    if(requestBusy)return; requestBusy=true; byId('refresh-requests').disabled=true; message('request-message','Loading requests…');
+    try {
+      const status=byId('request-filter').value, data=await api('/api/v1/admin/requests'+(status?'?status='+encodeURIComponent(status):''));
+      const list=data.requests||[]; byId('requests').replaceChildren(); byId('request-count').textContent=`(${list.length})`;
+      if(!list.length)byId('requests').append(node('p','No requests.','empty'));
+      for(const req of list)byId('requests').append(requestRow(req));
+      message('request-message','');
+    } catch(error) { message('request-message',error.message,true); }
+    finally { requestBusy=false; byId('refresh-requests').disabled=false; }
+  }
+  async function mutateRequest(path, options, success) {
+    if(requestBusy)return; requestBusy=true; message('request-message','Saving…');
+    for(const b of byId('requests').querySelectorAll('button,input,select'))b.disabled=true;
+    try { await api(path,options); requestBusy=false; await Promise.all([refreshRequests(),refreshPeople()]); message('request-message',success); }
+    catch(error) { requestBusy=false; await refreshRequests(); message('request-message',error.message,true); }
+  }
+  function requestRow(req) {
+    const row=node('article',undefined,'req'), head=node('div',undefined,'req-head'), meta=node('div',undefined,'req-meta');
+    const badges=node('div',undefined,'badges'); badges.append(chip(req.status)); if(req.renewal)badges.append(badge('Renewal'));
+    const who=identity(req.requester.slack_id,{before:[badges]}), text=who.querySelector('.identity-text');
+    if(req.requester.email)text.append(node('small',req.requester.email));
+    head.append(who);
+    const times=node('div',undefined,'muted'); times.style.fontSize='13px';
+    times.textContent=req.status==='pending'?`Sent ${fmt(req.created_at)} · times out ${fmt(req.timeout_at)}`:`Sent ${fmt(req.created_at)}${req.decided_at?` · decided ${fmt(req.decided_at)}${req.decided_by?` by ${req.decided_by}`:''}`:''}`;
+    head.append(times);
+    meta.append(node('div',`Program: ${req.program}`));
+    meta.append(node('div',`Approver:`)); meta.lastChild.append(' ',identity(req.sponsor,{compact:true}));
+    if(req.note)meta.append(node('div',req.note,'note'));
+    if(req.status==='approved'&&req.grant_expires_at)meta.append(node('div',`Access until ${fmtDay(req.grant_expires_at)}${req.granted===false?' (grant pending)':''}`));
+    if(req.status==='rejected'&&req.reject_reason)meta.append(node('div',`Reason: ${req.reject_reason}`));
+    const dms=[['Approver DM',req.slack&&req.slack.sponsor_dm],['Requester DM',req.slack&&req.slack.requester_dm]].filter(([,d])=>d);
+    if(dms.length)meta.append(node('div',dms.map(([n,d])=>`${n}: ${d.ok?'sent':'not sent'}`).join(' · '),'muted'));
+    row.append(head,meta);
+    if(req.status==='pending') {
+      const actions=node('div',undefined,'req-actions'), days=node('input'), approve=node('button','Approve'), reject=node('button','Decline','danger'), reassign=node('button','Reassign','secondary'), link=node('button','Copy link','secondary');
+      days.type='number'; days.min=1; days.max=3650; days.value=20; days.setAttribute('aria-label','Days of access');
+      approve.type=reject.type=reassign.type=link.type='button';
+      approve.addEventListener('click',()=>{const n=Number(days.value); if(!Number.isInteger(n)||n<1||n>3650){message('request-message','Days must be 1 to 3650.',true);return;} mutateRequest(`/api/v1/admin/requests/${req.id}/decision`,{method:'POST',body:JSON.stringify({decision:'approve',days:n})},'Request approved.');});
+      reject.addEventListener('click',()=>{const reason=prompt('Reason for declining (optional)'); if(reason===null)return; mutateRequest(`/api/v1/admin/requests/${req.id}/decision`,{method:'POST',body:JSON.stringify({decision:'reject',reason:reason.trim()||undefined})},'Request declined.');});
+      reassign.addEventListener('click',()=>{const id=(prompt('Slack member ID of the new approver')||'').trim(); if(!id)return; mutateRequest(`/api/v1/admin/requests/${req.id}`,{method:'PATCH',body:JSON.stringify({sponsor:id})},'Approver changed.');});
+      link.addEventListener('click',()=>{const url=req.approve_url||`${location.origin}/approve/${req.id}`; if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(url).then(()=>{link.textContent='Copied';setTimeout(()=>{link.textContent='Copy link';},1500);});});
+      actions.append(days,node('span','days','muted'),approve,reject,reassign,link); row.append(actions);
+    }
+    return row;
+  }
+
+  function renderHq() {
+    byId('hq-members').replaceChildren(); byId('hq-count').textContent=`(${hq.members.length})`;
+    if(!hq.members.length)byId('hq-members').append(node('li','No HQ members on the list.','empty'));
+    for(const m of hq.members) {
+      const row=node('li',undefined,'person'), card=identity(m.slack_id), actions=node('div',undefined,'person-actions'), remove=node('button','Remove','danger');
+      if(m.added_by)card.querySelector('.identity-text').append(node('small',`Added by ${m.added_by}${m.added_at?' · '+fmtDay(m.added_at):''}`));
+      remove.type='button'; remove.disabled=hqBusy; remove.setAttribute('aria-label',`Remove ${m.slack_id} from HQ`);
+      remove.addEventListener('click',()=>{if(confirm(`Remove ${m.slack_id} from HQ members?`))mutateHq(`/api/v1/admin/hq/${encodeURIComponent(m.slack_id)}`,{method:'DELETE'},'HQ member removed.');});
+      actions.append(remove); row.append(card,actions); byId('hq-members').append(row);
+    }
+    const listed=new Set(hq.members.map(m=>m.slack_id)), seen=Object.entries(hq.seen||{}).filter(([id])=>!listed.has(id)).sort((a,b)=>String(b[1]).localeCompare(String(a[1]))), box=byId('hq-seen');
+    box.replaceChildren(); box.hidden=!seen.length;
+    if(seen.length) {
+      box.append(node('strong','Seen logging in with a @hackclub.com email'),node('p','These people count as HQ while they stay verified. Add them to pin them to the list.','muted small'));
+      for(const [id,when] of seen) {
+        const row=node('div',undefined,'person'), add=node('button','Add to list','secondary'); add.type='button'; add.disabled=hqBusy;
+        add.addEventListener('click',()=>mutateHq('/api/v1/admin/hq',{method:'POST',body:JSON.stringify({slack_id:id})},'HQ member added.'));
+        const card=identity(id); card.querySelector('.identity-text').append(node('small',`Last seen ${fmtDay(when)}`)); row.append(card,add); box.append(row);
+      }
+    }
+  }
+  async function refreshHq() {
+    if(hqBusy)return; hqBusy=true; byId('refresh-hq').disabled=true; message('hq-message','Loading…');
+    try { hq=await api('/api/v1/admin/hq'); hq.members=hq.members||[]; message('hq-message',''); }
+    catch(error) { message('hq-message',error.message,true); }
+    finally { hqBusy=false; byId('refresh-hq').disabled=false; renderHq(); }
+  }
+  async function mutateHq(path, options, success) {
+    if(hqBusy)return; hqBusy=true; message('hq-message','Saving…');
+    try { await api(path,options); hq=await api('/api/v1/admin/hq'); hq.members=hq.members||[]; message('hq-message',success); if(options.method==='POST')byId('add-hq').reset(); }
+    catch(error) { message('hq-message',error.message,true); }
+    finally { hqBusy=false; renderHq(); }
+  }
+  byId('add-hq').addEventListener('submit',event=>{event.preventDefault();mutateHq('/api/v1/admin/hq',{method:'POST',body:JSON.stringify({slack_id:byId('hq-slack-id').value.trim()})},'HQ member added.');});
+  byId('refresh-hq').addEventListener('click',refreshHq); byId('refresh-requests').addEventListener('click',refreshRequests); byId('request-filter').addEventListener('change',refreshRequests);
+
   function lockPeople(locked) { peopleBusy=locked; for(const el of byId('add-person').elements)el.disabled=locked; byId('refresh-people').disabled=locked; renderPeople(); }
   function renderPeople() {
     byId('people').replaceChildren(); byId('people-count').textContent=`(${people.length})`;
@@ -148,7 +267,13 @@
     const admins=people.filter(p=>p.role==='admin').length;
     for(const person of [...people].sort((a,b)=>a.role.localeCompare(b.role)||a.slack_id.localeCompare(b.slack_id))) {
       const row=node('li',undefined,'person'), details=node('div',undefined,'person-details'), actions=node('div',undefined,'person-actions');
-      const card=identity(person.slack_id,{before:[node('span',person.role==='admin'?'Admin':'Member','badge')]}), text=card.querySelector('.identity-text');
+      const badges=node('div',undefined,'badges'); badges.append(badge(person.role==='admin'?'Admin':'Member'));
+      const left=person.expires_at?new Date(person.expires_at)-Date.now():null;
+      if(person.expired||(left!==null&&left<=0))badges.append(badge('Expired','bad')); else if(left!==null&&left<=3*DAY)badges.append(badge('Expiring soon','warn'));
+      if(person.granted_via==='request')badges.append(badge('Via request'));
+      const card=identity(person.slack_id,{before:[badges]}), text=card.querySelector('.identity-text');
+      if(person.role!=='admin')text.append(node('small',person.expires_at?`Expires ${fmt(person.expires_at)}`:'Never expires'));
+      if(person.program)text.append(node('small',`Program: ${person.program}`));
       if(person.email)text.append(node('small',person.email));
       if(person.slack_id===currentUser.slack_id)text.append(node('small','You'));
       details.append(card);
@@ -159,6 +284,18 @@
       select.addEventListener('change',()=>mutatePeople(`/api/v1/admin/users/${person.slack_id}`,{method:'PATCH',body:JSON.stringify({role:select.value})},'Role updated.'));
       const remove=node('button','Remove','danger'); remove.type='button'; remove.setAttribute('aria-label',`Remove ${person.slack_id}`); remove.disabled=peopleBusy||lastAdmin;
       remove.addEventListener('click',()=>{if(confirm(`Remove access for ${person.slack_id}?`))mutatePeople(`/api/v1/admin/users/${person.slack_id}`,{method:'DELETE'},'Access removed.');});
+      if(person.role!=='admin') {
+        const extend=node('button','Extend +20d','secondary'), expiry=node('button','Set expiry','secondary'); extend.type=expiry.type='button'; extend.disabled=expiry.disabled=peopleBusy;
+        extend.addEventListener('click',()=>mutatePeople(`/api/v1/admin/users/${person.slack_id}`,{method:'PATCH',body:JSON.stringify({extend_days:20})},'Access extended by 20 days.'));
+        expiry.addEventListener('click',()=>{
+          const raw=prompt('Expires on (YYYY-MM-DD). Leave empty for never.',person.expires_at?person.expires_at.slice(0,10):''); if(raw===null)return;
+          const value=raw.trim(); let expires_at=null;
+          if(value){ if(!/^\d{4}-\d{2}-\d{2}$/.test(value)||isNaN(new Date(value+'T23:59:59Z'))){message('people-message','Enter a date as YYYY-MM-DD.',true);return;} expires_at=value+'T23:59:59Z'; }
+          mutatePeople(`/api/v1/admin/users/${person.slack_id}`,{method:'PATCH',body:JSON.stringify({expires_at})},expires_at?'Expiry updated.':'Access no longer expires.');
+        });
+        if(person.expires_at)actions.append(extend);
+        actions.append(expiry);
+      }
       actions.append(select,remove); if(lastAdmin)card.querySelector('.identity-text').append(node('small','At least one admin is required.')); row.append(details,actions); byId('people').append(row);
     }
   }
@@ -178,7 +315,8 @@
     } catch(error) { message('people-message',error.message,true); }
     finally { lockPeople(false); }
   }
-  byId('add-person').addEventListener('submit',event=>{event.preventDefault();mutatePeople('/api/v1/admin/users',{method:'POST',body:JSON.stringify({slack_id:byId('slack-id').value.trim(),role:byId('new-role').value})},'Access added.');});
+  byId('add-person').addEventListener('submit',event=>{event.preventDefault();mutatePeople('/api/v1/admin/users',{method:'POST',body:JSON.stringify(addBody())},'Access added.');});
+  function addBody() { const body={slack_id:byId('slack-id').value.trim(),role:byId('new-role').value}, days=byId('new-days').value.trim(); if(days&&body.role==='member')body.days=Number(days); return body; }
   let previewTimer;
   byId('slack-id').addEventListener('input',()=>{
     clearTimeout(previewTimer); byId('slack-preview').replaceChildren();
@@ -187,7 +325,7 @@
   });
   byId('add-person').addEventListener('reset',()=>{clearTimeout(previewTimer); byId('slack-preview').replaceChildren();});
   byId('refresh-sandboxes').addEventListener('click',refreshSandboxes); byId('refresh-people').addEventListener('click',refreshPeople);
-  (async()=>{if(await checkAccess())await Promise.all([refreshSandboxes(),refreshPeople()]);})();
+  (async()=>{if(await checkAccess())await Promise.all([refreshRequests(),refreshHq(),refreshSandboxes(),refreshPeople()]);})();
 </script>
 </body>
 </html>

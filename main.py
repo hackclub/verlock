@@ -9,9 +9,13 @@ import logging
 import uuid
 import re
 import tomllib
+import time
+import hq
+import access_requests
+from ysws_programs import fetch_names
 from launch_timing import launch_stage
 from sandbox_region import validated_region
-from access_control import load_access, role_for, update_access
+from access_control import load_access, role_for, update_access, get_person, grant_access, is_expired, iso, parse_time, utcnow
 from vercel_sandbox import create_session, stop_session, reserve_session, list_running_sessions
 from state_store import load_state, save_state
 from ai_errors import AIRequestError, check_ai_response
@@ -20,12 +24,13 @@ from request_identity import current_oidc_token, VercelIdentityMiddleware
 from cachetools import TTLCache
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, Response, HTTPException, Depends
-from fastapi.responses import HTMLResponse, StreamingResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, StreamingResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 from authlib.integrations.starlette_client import OAuth
 from typing import Literal, Optional
+from datetime import timedelta
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
@@ -97,13 +102,52 @@ class User(BaseModel):
     role: Literal['member', 'admin'] = 'member'
     email: Optional[str] = None
 
-class RoleUpdate(BaseModel):
-    role: Literal['member', 'admin']
+class NewUser(User):
+    days: Optional[int] = Field(default=None, ge=1, le=3650)
+
+class UserUpdate(BaseModel):
+    role: Optional[Literal['member', 'admin']] = None
+    expires_at: Optional[str] = None
+    extend_days: Optional[int] = Field(default=None, ge=1, le=3650)
+
+class RequestCreate(BaseModel):
+    program: str
+    sponsor: str = Field(max_length=64)
+    note: Optional[str] = Field(default=None, max_length=300)
+
+class Decision(BaseModel):
+    decision: Literal['approve', 'reject']
+    days: Optional[int] = None
+    reason: Optional[str] = Field(default=None, max_length=200)
+
+class SponsorUpdate(BaseModel):
+    sponsor: str = Field(pattern=r'^[UW][A-Z0-9]{5,31}$')
+
+class HQMember(BaseModel):
+    slack_id: str = Field(pattern=r'^[UW][A-Z0-9]{5,31}$')
+
+class NoStoreMiddleware:
+    PATHS = re.compile(r'^/(api/v1/access/|api/v1/admin/(requests|hq|users)|request-access$|approve/)')
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] != 'http' or not self.PATHS.match(scope['path']):
+            return await self.app(scope, receive, send)
+
+        async def no_store(message):
+            if message['type'] == 'http.response.start':
+                headers = [(k, v) for k, v in message.get('headers', []) if k.lower() != b'cache-control']
+                message = {**message, 'headers': headers + [(b'cache-control', b'no-store')]}
+            await send(message)
+        await self.app(scope, receive, no_store)
 
 # Initialize FastAPI
 app = FastAPI()
 app.add_middleware(VercelIdentityMiddleware)
 app.add_middleware(SessionMiddleware, secret_key=APP_SECRET)
+app.add_middleware(NoStoreMiddleware)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 # Initialize OAuth
@@ -114,7 +158,7 @@ oauth.register(
     client_secret=HC_CLIENT_SECRET,
     server_metadata_url='https://auth.hackclub.com/.well-known/openid-configuration',
     client_kwargs={
-        'scope': 'openid slack_id'
+        'scope': 'openid slack_id email'
     }
 )
 
@@ -601,6 +645,18 @@ async def create_vercel_session_generator(repo_url, install_script, help_html, s
         else:
             yield message
 
+NEXT_PATH = re.compile(r'/|/admin|/request-access|/approve/req_[0-9a-f]{16}')
+
+def safe_next(value):
+    return value if isinstance(value, str) and NEXT_PATH.fullmatch(value) else '/'
+
+def base_url_for(request):
+    return (os.getenv('BASE_URL') or str(request.base_url)).rstrip('/')
+
+@app.exception_handler(access_requests.Reauth)
+async def reauth_handler(request, exc):
+    return JSONResponse({'detail': exc.detail, 'reauth_url': exc.reauth_url}, status_code=401)
+
 # --- Dependencies ---
 
 async def get_current_user(request: Request):
@@ -608,6 +664,22 @@ async def get_current_user(request: Request):
     if not user:
         raise HTTPException(status_code=401, detail="Unauthorized")
     return user
+
+async def get_account(request: Request):
+    raw = request.session.get('user') or request.session.get('guest')
+    if not raw or not raw.get('slack_id'):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    return {'slack_id': raw['slack_id'], 'name': raw.get('name') or raw.get('email') or raw['slack_id'],
+            'email': raw.get('email'), 'hq_email': bool(raw.get('hq_email')), 'hq_at': raw.get('hq_at')}
+
+async def json_only(request: Request):
+    if request.headers.get('content-type', '').split(';')[0].strip().lower() != 'application/json':
+        raise HTTPException(status_code=415, detail='Content-Type must be application/json')
+
+async def get_admin_account(account: dict = Depends(get_account)):
+    if await asyncio.to_thread(role_for, account['slack_id']) != 'admin':
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return account
 
 async def get_admin_user(user: dict = Depends(get_current_user)):
     if await asyncio.to_thread(role_for, user['slack_id']) != 'admin':
@@ -634,10 +706,27 @@ async def admin_page():
         html_content = f.read()
     return HTMLResponse(content=html_content, status_code=200, headers={"Cache-Control": "public, max-age=600, s-maxage=60, stale-while-revalidate=3600"})
 
+def account_page(request, filename, path):
+    if not (request.session.get('user') or request.session.get('guest')):
+        return RedirectResponse(url='/login?next=' + path)
+    with open(filename, "r") as f:
+        return HTMLResponse(content=f.read(), headers={"Cache-Control": "no-store"})
+
+@app.get("/request-access")
+async def request_access_page(request: Request):
+    return account_page(request, "static/access.html", "/request-access")
+
+@app.get("/approve/{request_id}")
+async def approve_page(request_id: str, request: Request):
+    if not access_requests.ID_RE.fullmatch(request_id):
+        raise HTTPException(status_code=404, detail="Request not found")
+    return account_page(request, "static/approve.html", "/approve/" + request_id)
+
 @app.get("/login")
 async def login(request: Request):
     if not HC_CLIENT_ID or not HC_CLIENT_SECRET:
         raise HTTPException(status_code=503, detail="Hack Club login is not configured")
+    request.session['next'] = safe_next(request.query_params.get('next'))
     redirect_uri = request.url_for('auth_callback')
     return await oauth.hackclub.authorize_redirect(request, redirect_uri)
 
@@ -688,42 +777,40 @@ async def auth_callback(request: Request):
                  status_code=403
              )
 
+        email = user_info.get('email')
+        hq_email = hq.is_hq_email(email, user_info.get('email_verified'))
+        if hq_email:
+            try:
+                await asyncio.to_thread(hq.record_seen, slack_id)
+            except Exception:
+                logger.exception("Could not record HQ login")
         role = await asyncio.to_thread(role_for, slack_id)
+        if role is None and (hq_email or await asyncio.to_thread(hq.is_listed, slack_id)):
+            await asyncio.to_thread(update_access, lambda people: grant_access(people, slack_id, None, 'hq', None, email=email)[0])
+            role = await asyncio.to_thread(role_for, slack_id)
+        next_path = safe_next(request.session.pop('next', None))
+        hq_at = int(time.time())
         if role is None:
-            return HTMLResponse(
-                f"""
-                <html>
-                <head>
-                    <title>Verlock | Access Denied</title>
-                    <style>
-                        :root {{ color-scheme: light dark; }}
-                        body {{ display: flex; justify-content: center; align-items: center; min-height: 100vh; flex-direction: column; margin: 0; font-family: sans-serif; padding: 40px; text-align: center; box-sizing: border-box; }}
-                        code {{ font-size: 1.2em; background: rgba(127, 127, 127, 0.2); padding: 4px 8px; border-radius: 4px; user-select: all; }}
-                        .btn {{ display: inline-block; background: #ec3750; color: white; padding: 10px 20px; text-decoration: none; border-radius: 4px; margin-top: 20px; }}
-                    </style>
-                </head>
-                <body>
-                    <h1>Access Denied</h1>
-                    <p>You signed in with Slack member ID <code>{html.escape(str(slack_id))}</code></p>
-                    <p>Ask a Verlock admin to add this ID to People with access.</p>
-                    <a href="/logout" class="btn">Try another account</a>
-                </body>
-                </html>
-                """,
-                status_code=403,
-            )
+            request.session.pop('user', None)
+            request.session['guest'] = {'slack_id': slack_id, 'name': user_info.get('name') or email or slack_id,
+                                        'email': email, 'hq_email': hq_email, 'hq_at': hq_at}
+            return RedirectResponse(url=next_path if next_path != '/' else '/request-access')
+        request.session.pop('guest', None)
         user_info['is_admin'] = role == 'admin'
         user_info['role'] = role
+        user_info['hq_email'] = hq_email
+        user_info['hq_at'] = hq_at
         request.session['user'] = dict(user_info)
 
-        return RedirectResponse(url='/')
+        return RedirectResponse(url=next_path)
     except Exception as e:
         logger.exception("Auth failed")
-        return HTMLResponse(f"<h1>Auth Failed: {e}</h1>", status_code=400)
+        return HTMLResponse(f"<h1>Auth Failed: {html.escape(str(e))}</h1>", status_code=400)
 
 @app.get("/logout")
 async def logout(request: Request):
-    request.session.pop('user', None)
+    for key in ('user', 'guest', 'next'):
+        request.session.pop(key, None)
     return RedirectResponse(url='/')
 
 @app.get("/api/v1/me")
@@ -884,43 +971,148 @@ async def running_sandboxes(response: Response, admin: dict = Depends(get_admin_
 @app.get("/api/v1/admin/users")
 async def list_users(response: Response, admin: dict = Depends(get_admin_user)):
     response.headers['Cache-Control'] = 'no-store'
-    return await asyncio.to_thread(load_access)
+    people = await asyncio.to_thread(load_access)
+    return [{**p, 'expired': is_expired(p)} for p in people]
 
 
-def change_person(actor, slack_id, role=None, person=None, remove=False):
+def change_person(actor, slack_id, role=None, person=None, remove=False, expires=False, extend_days=None):
     def change(people):
+        now = utcnow()
         if not any(p['slack_id'] == actor and p['role'] == 'admin' for p in people):
             raise HTTPException(status_code=403, detail='Admin access required')
         existing = next((p for p in people if p['slack_id'] == slack_id), None)
-        if person is not None and existing:
+        if person is not None and existing and not is_expired(existing, now):
             raise HTTPException(status_code=409, detail='This person already has access')
         if person is None and existing is None:
             raise HTTPException(status_code=404, detail='Person not found')
         if existing and existing['role'] == 'admin' and (remove or role == 'member'):
             if sum(p['role'] == 'admin' for p in people) == 1:
                 raise HTTPException(status_code=409, detail='Keep at least one admin')
-        updated = [dict(p) for p in people if not (remove and p['slack_id'] == slack_id)]
+        if existing and existing['role'] == 'admin' and (expires is not False or extend_days):
+            raise HTTPException(status_code=400, detail='Admins never expire')
+        updated = [dict(p) for p in people if not ((remove or person is not None) and p['slack_id'] == slack_id)]
         if person is not None:
             updated.append(person)
         elif not remove:
-            next(p for p in updated if p['slack_id'] == slack_id)['role'] = role
+            target = next(p for p in updated if p['slack_id'] == slack_id)
+            if role:
+                target['role'] = role
+                if role == 'admin':
+                    target.pop('expires_at', None)
+            elif extend_days:
+                current = parse_time(target.get('expires_at'))
+                if current is None:
+                    raise HTTPException(status_code=400, detail='This person has no expiry; set one instead')
+                target['expires_at'] = iso(max(current, now) + timedelta(days=extend_days))
+            elif expires is None:
+                target.pop('expires_at', None)
+            else:
+                if parse_time(expires) is None:
+                    raise HTTPException(status_code=400, detail='Invalid expiry time')
+                target['expires_at'] = iso(parse_time(expires))
         return updated
     return update_access(change)
 
-@app.post("/api/v1/admin/users", status_code=201)
-async def add_user(person: User, admin: dict = Depends(get_admin_user)):
-    await asyncio.to_thread(change_person, admin['slack_id'], person.slack_id, person=person.model_dump(exclude_none=True))
-    return {'status': 'added', 'user': person}
+@app.post("/api/v1/admin/users", status_code=201, dependencies=[Depends(json_only)])
+async def add_user(person: NewUser, admin: dict = Depends(get_admin_user)):
+    row = {'slack_id': person.slack_id, 'role': person.role, 'granted_at': iso(utcnow()),
+           'granted_by': admin['slack_id'], 'granted_via': 'admin'}
+    if person.email:
+        row['email'] = person.email
+    if person.days:
+        if person.role == 'admin':
+            raise HTTPException(status_code=400, detail='Admins never expire')
+        row['expires_at'] = iso(utcnow() + timedelta(days=person.days))
+    await asyncio.to_thread(change_person, admin['slack_id'], person.slack_id, person=row)
+    return {'status': 'added', 'user': row}
 
-@app.patch("/api/v1/admin/users/{slack_id}")
-async def set_role(slack_id: str, update: RoleUpdate, admin: dict = Depends(get_admin_user)):
-    await asyncio.to_thread(change_person, admin['slack_id'], slack_id, role=update.role)
-    return {'status': 'updated', 'role': update.role}
+@app.patch("/api/v1/admin/users/{slack_id}", dependencies=[Depends(json_only)])
+async def update_user(slack_id: str, update: UserUpdate, admin: dict = Depends(get_admin_user)):
+    given = update.model_fields_set & {'role', 'expires_at', 'extend_days'}
+    if len(given) != 1:
+        raise HTTPException(status_code=400, detail='Send exactly one of role, expires_at or extend_days')
+    if 'role' in given and update.role is None:
+        raise HTTPException(status_code=400, detail='Invalid role')
+    if 'extend_days' in given and update.extend_days is None:
+        raise HTTPException(status_code=400, detail='Invalid extend_days')
+    expires = update.expires_at if 'expires_at' in given else False
+    await asyncio.to_thread(change_person, admin['slack_id'], slack_id, role=update.role, expires=expires, extend_days=update.extend_days)
+    person = await asyncio.to_thread(get_person, slack_id)
+    return {'status': 'updated', 'role': person['role'], 'expires_at': person.get('expires_at')}
 
 @app.delete("/api/v1/admin/users/{slack_id}")
 async def delete_user(slack_id: str, admin: dict = Depends(get_admin_user)):
     await asyncio.to_thread(change_person, admin['slack_id'], slack_id, remove=True)
     return {'status': 'deleted'}
+
+# --- Access requests ---
+
+@app.get("/api/v1/access/me")
+async def access_me(request: Request, account: dict = Depends(get_account)):
+    return await access_requests.my_state(account, base_url_for(request))
+
+@app.get("/api/v1/access/programs")
+async def access_programs(account: dict = Depends(get_account)):
+    return await access_requests.programs(fetch_names)
+
+@app.get("/api/v1/admin/sponsors")
+async def admin_sponsors(admin: dict = Depends(get_admin_account)):
+    return await access_requests.admin_sponsors()
+
+@app.post("/api/v1/access/requests", status_code=201, dependencies=[Depends(json_only)])
+async def create_access_request(body: RequestCreate, request: Request, account: dict = Depends(get_account)):
+    names = (await access_requests.programs(fetch_names))['programs']
+    if not names:
+        raise HTTPException(status_code=503, detail='The YSWS program list is unavailable. Try again in a minute.')
+    wanted = ' '.join(body.program.split()).lower()
+    program = next((name for name in names if name.lower() == wanted), None)
+    if program is None:
+        raise HTTPException(status_code=400, detail='Pick a YSWS program from the list')
+    note = (body.note or '').strip()
+    if note and not note.replace('\n', ' ').isprintable():
+        raise HTTPException(status_code=400, detail='Note has invalid characters')
+    return await access_requests.create_request(account, program, body.sponsor, note, base_url_for(request))
+
+@app.get("/api/v1/access/requests/{request_id}")
+async def get_access_request(request_id: str, request: Request, account: dict = Depends(get_account)):
+    return await access_requests.view_request(request_id, account, base_url_for(request))
+
+@app.post("/api/v1/access/requests/{request_id}/cancel", dependencies=[Depends(json_only)])
+async def cancel_access_request(request_id: str, request: Request, account: dict = Depends(get_account)):
+    return await access_requests.cancel_request(request_id, account, base_url_for(request))
+
+@app.post("/api/v1/access/requests/{request_id}/resend", dependencies=[Depends(json_only)])
+async def resend_access_request(request_id: str, request: Request, account: dict = Depends(get_account)):
+    return await access_requests.resend_request(request_id, account, base_url_for(request))
+
+@app.post("/api/v1/access/requests/{request_id}/decision", dependencies=[Depends(json_only)])
+async def decide_access_request(request_id: str, body: Decision, request: Request, account: dict = Depends(get_account)):
+    return await access_requests.decide_request(request_id, account, body.decision, body.days, (body.reason or '').strip(), base_url_for(request))
+
+@app.get("/api/v1/admin/requests")
+async def admin_requests(request: Request, status: Optional[str] = None, admin: dict = Depends(get_admin_account)):
+    return {'requests': await access_requests.list_requests(status, base_url_for(request))}
+
+@app.post("/api/v1/admin/requests/{request_id}/decision", dependencies=[Depends(json_only)])
+async def admin_decide_request(request_id: str, body: Decision, request: Request, admin: dict = Depends(get_admin_account)):
+    return await access_requests.decide_request(request_id, admin, body.decision, body.days, (body.reason or '').strip(), base_url_for(request), admin_only=True)
+
+@app.patch("/api/v1/admin/requests/{request_id}", dependencies=[Depends(json_only)])
+async def admin_reassign_request(request_id: str, body: SponsorUpdate, request: Request, admin: dict = Depends(get_admin_account)):
+    return await access_requests.reassign_request(request_id, body.sponsor, base_url_for(request))
+
+@app.get("/api/v1/admin/hq")
+async def admin_hq(admin: dict = Depends(get_admin_account)):
+    return await asyncio.to_thread(hq.load_hq)
+
+@app.post("/api/v1/admin/hq", status_code=201, dependencies=[Depends(json_only)])
+async def admin_add_hq(body: HQMember, admin: dict = Depends(get_admin_account)):
+    return await asyncio.to_thread(hq.add_member, body.slack_id, admin['slack_id'])
+
+@app.delete("/api/v1/admin/hq/{slack_id}")
+async def admin_remove_hq(slack_id: str, admin: dict = Depends(get_admin_account)):
+    return await asyncio.to_thread(hq.remove_member, slack_id)
+
 
 @app.get("/api/v1/slack/profile/{slack_id}")
 async def get_profile(slack_id: str, response: Response, user: dict = Depends(get_current_user)):
