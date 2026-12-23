@@ -15,7 +15,7 @@ import access_requests
 from ysws_programs import fetch_names
 from launch_timing import launch_stage
 from sandbox_region import validated_region
-from access_control import load_access, role_for, update_access, get_person, grant_access, is_expired, iso, parse_time, utcnow
+from access_control import load_access, role_for, update_access, get_person, grant_access, revoke_hq_grant, is_expired, iso, parse_time, utcnow
 from vercel_sandbox import create_session, stop_session, reserve_session, list_running_sessions
 from state_store import load_state, save_state
 from ai_errors import AIRequestError, check_ai_response
@@ -148,7 +148,28 @@ app = FastAPI()
 app.add_middleware(VercelIdentityMiddleware)
 app.add_middleware(SessionMiddleware, secret_key=APP_SECRET)
 app.add_middleware(NoStoreMiddleware)
-app.mount("/static", StaticFiles(directory="static"), name="static")
+
+SPA_DIR = "frontend/build/client"
+
+
+class ImmutableAssets(StaticFiles):
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
+def spa_index():
+    try:
+        with open(SPA_DIR + "/index.html", "r") as f:
+            return f.read()
+    except FileNotFoundError:
+        raise HTTPException(status_code=503, detail="Frontend is not built")
+
+
+if os.path.isdir(SPA_DIR + "/assets"):
+    app.mount("/assets", ImmutableAssets(directory=SPA_DIR + "/assets"), name="assets")
 
 # Initialize OAuth
 oauth = OAuth()
@@ -651,7 +672,9 @@ def safe_next(value):
     return value if isinstance(value, str) and NEXT_PATH.fullmatch(value) else '/'
 
 def base_url_for(request):
-    return (os.getenv('BASE_URL') or str(request.base_url)).rstrip('/')
+    if os.getenv('BASE_URL'):
+        return os.getenv('BASE_URL').rstrip('/')
+    return 'https://verlock.hackclub.dev' if os.getenv('VERCEL') else str(request.base_url).rstrip('/')
 
 @app.exception_handler(access_requests.Reauth)
 async def reauth_handler(request, exc):
@@ -690,37 +713,32 @@ async def get_admin_user(user: dict = Depends(get_current_user)):
 
 @app.get("/")
 async def root():
-    with open("static/index.html", "r") as f:
-        html_content = f.read()
-    return HTMLResponse(content=html_content, status_code=200, headers={"Cache-Control": "public, max-age=600, s-maxage=60, stale-while-revalidate=3600"})
+    return HTMLResponse(content=spa_index(), status_code=200, headers={"Cache-Control": "no-cache"})
 
 @app.get("/favicon.svg")
 async def favicon():
-    with open("static/icon-rounded.svg", "r") as f:
+    with open(SPA_DIR + "/favicon.svg", "r") as f:
         svg_content = f.read()
     return Response(content=svg_content, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=604800"})
 
 @app.get("/admin")
 async def admin_page():
-    with open("static/admin.html", "r") as f:
-        html_content = f.read()
-    return HTMLResponse(content=html_content, status_code=200, headers={"Cache-Control": "public, max-age=600, s-maxage=60, stale-while-revalidate=3600"})
+    return HTMLResponse(content=spa_index(), status_code=200, headers={"Cache-Control": "no-cache"})
 
-def account_page(request, filename, path):
+def account_page(request, path):
     if not (request.session.get('user') or request.session.get('guest')):
         return RedirectResponse(url='/login?next=' + path)
-    with open(filename, "r") as f:
-        return HTMLResponse(content=f.read(), headers={"Cache-Control": "no-store"})
+    return HTMLResponse(content=spa_index(), headers={"Cache-Control": "no-store"})
 
 @app.get("/request-access")
 async def request_access_page(request: Request):
-    return account_page(request, "static/access.html", "/request-access")
+    return account_page(request, "/request-access")
 
 @app.get("/approve/{request_id}")
 async def approve_page(request_id: str, request: Request):
     if not access_requests.ID_RE.fullmatch(request_id):
         raise HTTPException(status_code=404, detail="Request not found")
-    return account_page(request, "static/approve.html", "/approve/" + request_id)
+    return account_page(request, "/approve/" + request_id)
 
 @app.get("/login")
 async def login(request: Request):
@@ -784,8 +802,12 @@ async def auth_callback(request: Request):
                 await asyncio.to_thread(hq.record_seen, slack_id)
             except Exception:
                 logger.exception("Could not record HQ login")
+        is_hq = hq_email or await asyncio.to_thread(hq.is_listed, slack_id)
+        if not is_hq:
+            await asyncio.to_thread(hq.forget_seen, slack_id)
+            await asyncio.to_thread(update_access, lambda people: revoke_hq_grant(people, slack_id))
         role = await asyncio.to_thread(role_for, slack_id)
-        if role is None and (hq_email or await asyncio.to_thread(hq.is_listed, slack_id)):
+        if role is None and is_hq:
             await asyncio.to_thread(update_access, lambda people: grant_access(people, slack_id, None, 'hq', None, email=email)[0])
             role = await asyncio.to_thread(role_for, slack_id)
         next_path = safe_next(request.session.pop('next', None))
@@ -1111,7 +1133,9 @@ async def admin_add_hq(body: HQMember, admin: dict = Depends(get_admin_account))
 
 @app.delete("/api/v1/admin/hq/{slack_id}")
 async def admin_remove_hq(slack_id: str, admin: dict = Depends(get_admin_account)):
-    return await asyncio.to_thread(hq.remove_member, slack_id)
+    result = await asyncio.to_thread(hq.remove_member, slack_id)
+    await asyncio.to_thread(update_access, lambda people: revoke_hq_grant(people, slack_id))
+    return result
 
 
 @app.get("/api/v1/slack/profile/{slack_id}")

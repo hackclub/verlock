@@ -13,7 +13,7 @@ The original desktop uses Kasm/XFCE. Do not replace it with code-server. Kasm Wo
 | Layer | Implementation | Main files |
 | --- | --- | --- |
 | Backend | Python 3.12 on Vercel, FastAPI/Starlette, Uvicorn locally, Pydantic models | `main.py`, `pyproject.toml`, `vercel.json` |
-| Frontend | Static HTML, CSS, and browser JavaScript; existing Airlock UI | `static/index.html`, other files in `static/` |
+| Frontend | React Router v7 framework mode as a client-only SPA (`ssr: false`), TypeScript, Vite, plain CSS; existing Airlock look | `frontend/app/routes/`, `frontend/app/components/`, `frontend/app/lib/`, `frontend/app/styles/` |
 | Login | Hack Club Auth OpenID Connect through Authlib; signed Starlette session cookie | `main.py` |
 | Authorization | One persistent allowlist with member/admin roles and optional expiry; self-service access requests approved by HQ | `main.py`, `access_control.py`, `access_requests.py`, `hq.py` |
 | AI and GitHub | Async HTTPX calls to OpenAI-compatible chat completions and GitHub REST; Markdown guides rendered to HTML | `main.py`, `ai_errors.py` |
@@ -59,6 +59,20 @@ Use `AI_BASE_URL`, `AI_MODEL`, and `AI_API_KEY` to select OpenRouter or another 
 - Local Sandbox operations use the saved `vc` login token (or `VERCEL_AUTH_TOKEN`). The SDK credentials always carry the pinned Hack Club team and verlock project IDs.
 - Desktop launch links are session credentials. The link sets a Secure, HttpOnly, SameSite=Lax, one-hour cookie; requests without it receive 403. KasmVNC credentials are injected only into the loopback proxy inside that VM.
 - Never commit or print secrets, launch tokens, `.env*`, registry credentials, or control-plane credentials. Never copy control-plane credentials into review VMs. Keep Sandbox errors redacted.
+
+## Frontend
+
+`frontend/` is its own bun project (separate `package.json` and `bun.lock`; the root `package.json` only carries the runtime Vercel CLI bundle). Routes are declared in `frontend/app/routes.ts`: `/` (launch), `/admin`, `/request-access`, `/approve/:id`. `frontend/app/lib/api.ts` holds the typed fetch helpers (JSON-only writes), `lib/stream.ts` the anchored `[SUCCESS]`/Sandbox line parser. Never use `innerHTML`/`dangerouslySetInnerHTML` with user or server text, and open the launch popup synchronously inside the submit handler.
+
+```sh
+cd frontend
+bun install --frozen-lockfile
+bun run dev        # Vite on :5173, proxies /api, /login, /auth, /logout to the backend on 127.0.0.1:8000
+bun run typecheck
+bun run build      # writes frontend/build/client, which FastAPI serves
+```
+
+FastAPI serves `frontend/build/client/index.html` for the four page routes (same login redirects as before) and `/assets/*` with immutable caching; it answers 503 if the build is missing, so run `bun run build` before starting uvicorn. `build.py` runs the frontend build during the Vercel build and `vercel.json` includes `frontend/build/**` in the function.
 
 ## Dependencies and local commands
 

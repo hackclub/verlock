@@ -47,6 +47,14 @@ def remove_member(slack_id):
     return update_hq(change)
 
 
+def forget_seen(slack_id):
+    def change(state):
+        state['seen'].pop(slack_id, None)
+        return state
+    if slack_id in load_hq()['seen']:
+        update_hq(change)
+
+
 def record_seen(slack_id):
     def change(state):
         last = parse_time(state['seen'].get(slack_id))

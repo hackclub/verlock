@@ -1,5 +1,6 @@
 """Run: uv run python -m unittest tests.test_access -v (from the repo root)."""
 import base64
+from types import SimpleNamespace
 import json
 import os
 import sys
@@ -445,6 +446,32 @@ class Auth(Base):
         self.assertIn('UHQMAIL1', hq.load_hq()['seen'])
         self.callback({'slack_id': 'UHQMAIL1', 'email': 'h@hackclub.com', 'email_verified': True})
         self.assertEqual(sum(p['slack_id'] == 'UHQMAIL1' for p in access_control.load_access()), 1)
+
+    def test_hq_grant_revoked_when_no_longer_hq(self):
+        self.callback({'slack_id': 'UHQMAIL1', 'email': 'h@hackclub.com', 'email_verified': True})
+        c, r = self.callback({'slack_id': 'UHQMAIL1', 'email': 'h@example.com', 'email_verified': True})
+        self.assertEqual(r.headers['location'], '/request-access')
+        self.assertIsNone(access_control.get_person('UHQMAIL1'))
+        self.assertNotIn('UHQMAIL1', hq.load_hq()['seen'])
+
+    def test_removing_hq_member_revokes_only_hq_grant(self):
+        hq.add_member('UHQLIST2', ADMIN)
+        hq.add_member('UHQLIST3', ADMIN)
+        self.callback({'slack_id': 'UHQLIST2'})
+        access_control.update_access(lambda people: access_control.grant_access(people, 'UHQLIST3', 20, 'request', ADMIN, 'req_0123456789abcdef')[0])
+        a = user(ADMIN)
+        for slack_id in ('UHQLIST2', 'UHQLIST3'):
+            self.assertEqual(a.delete(f'/api/v1/admin/hq/{slack_id}').status_code, 200)
+        self.assertIsNone(access_control.get_person('UHQLIST2'))
+        self.assertEqual(access_control.get_person('UHQLIST3')['granted_via'], 'request')
+
+    def test_dm_links_use_production_url_on_vercel(self):
+        request = SimpleNamespace(base_url='https://evil.example/')
+        with patch.dict(os.environ, {'VERCEL': '1'}):
+            os.environ.pop('BASE_URL', None)
+            self.assertEqual(main.base_url_for(request), 'https://verlock.hackclub.dev')
+        with patch.dict(os.environ, {'BASE_URL': 'https://example.org/'}):
+            self.assertEqual(main.base_url_for(request), 'https://example.org')
 
     def test_unverified_or_lookalike_not_hq(self):
         for info in ({'slack_id': 'UFAKE001', 'email': 'h@hackclub.com'}, {'slack_id': 'UFAKE001', 'email': 'h@hackclub.com.evil', 'email_verified': True},

@@ -1,0 +1,283 @@
+.admin-header,
+.section-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+
+.admin-header a {
+  text-decoration: none;
+}
+
+.admin-header h1 {
+  margin: 8px 0;
+  font-size: 32px;
+}
+
+.admin .card {
+  margin-top: 24px;
+  box-shadow: 0 2px 5px #00000005;
+}
+
+.section-heading {
+  margin-bottom: 12px;
+}
+
+.section-heading h2 {
+  margin: 0;
+  font-size: 22px;
+}
+
+.count {
+  font-family: var(--font-body);
+  font-size: 14px;
+  color: var(--muted);
+  font-weight: 400;
+  margin-left: 8px;
+}
+
+.toolbar {
+  flex-wrap: wrap;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.toolbar label {
+  margin: 0;
+  font-weight: 400;
+}
+
+.toolbar select {
+  width: auto;
+}
+
+.admin .message {
+  margin: 8px 0;
+}
+
+.admin-form {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) 140px 100px auto;
+  align-items: end;
+  gap: 12px;
+  margin: 24px 0 12px;
+}
+
+.admin-form label {
+  font-weight: 400;
+  margin: 0 0 6px;
+}
+
+.admin-form.add-inline {
+  grid-template-columns: minmax(160px, 1fr) auto;
+  margin: 16px 0 8px;
+}
+
+.slack-preview {
+  min-height: 24px;
+  margin: 0 0 4px;
+}
+
+.sandbox {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
+  gap: 20px;
+  padding: 18px 0;
+  border-top: 1px solid var(--soft);
+}
+
+.sandbox strong,
+.person strong {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+
+.sandbox small {
+  display: block;
+  color: var(--muted);
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+
+.sandbox dl {
+  margin: 0;
+}
+
+.sandbox dt {
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 5px;
+}
+
+.sandbox dd {
+  margin: 0;
+  font-size: 14px;
+}
+
+.people {
+  list-style: none;
+  padding: 0;
+  margin: 16px 0 0;
+}
+
+.person {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  border-top: 1px solid var(--soft);
+  padding: 16px 0;
+}
+
+.person-details {
+  min-width: 0;
+}
+
+.person small {
+  margin-top: 5px;
+  overflow-wrap: anywhere;
+}
+
+.person-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.person-actions select {
+  width: 130px;
+}
+
+.admin .identity strong a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.admin .identity strong a:hover {
+  text-decoration: underline;
+}
+
+.admin .identity .avatar {
+  width: 44px;
+  height: 44px;
+}
+
+.admin .identity.compact .avatar {
+  width: 24px;
+  height: 24px;
+}
+
+.admin .identity small {
+  margin-top: 5px;
+}
+
+.admin .identity.compact small {
+  margin-top: 2px;
+}
+
+.real-name {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.req {
+  border-top: 1px solid var(--soft);
+  padding: 16px 0;
+  display: grid;
+  gap: 10px;
+}
+
+.req-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.req-meta {
+  font-size: 14px;
+  display: grid;
+  gap: 4px;
+}
+
+.req-meta .note {
+  padding: 6px 8px;
+}
+
+.req-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.req-actions input[type="number"] {
+  width: 80px;
+}
+
+.hq-seen {
+  margin-top: 12px;
+  font-size: 14px;
+}
+
+@media (max-width: 640px) {
+  .page.wide.admin {
+    padding: 24px 16px;
+  }
+
+  .admin .card {
+    padding: 18px;
+  }
+
+  .admin-header {
+    align-items: flex-start;
+  }
+
+  .admin-form {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .admin-form > div:first-child,
+  .admin-form button {
+    grid-column: 1 / -1;
+  }
+
+  .req-head {
+    flex-direction: column;
+  }
+
+  .sandbox {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .sandbox .workspace {
+    grid-column: 1 / -1;
+  }
+
+  .person {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .person-actions {
+    width: 100%;
+  }
+
+  .person-actions select {
+    flex: 1;
+  }
+}

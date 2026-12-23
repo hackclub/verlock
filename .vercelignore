@@ -6,3 +6,4 @@ tests
 docker
 __pycache__
 *.png
+frontend/node_modules

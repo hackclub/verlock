@@ -94,6 +94,10 @@ def grant_access(people, slack_id, days, via, granted_by, request_id=None, progr
     return [p for p in people if p['slack_id'] != slack_id] + [row], row.get('expires_at')
 
 
+def revoke_hq_grant(people, slack_id):
+    return [p for p in people if not (p['slack_id'] == slack_id and p['role'] == 'member' and p.get('granted_via') == 'hq')]
+
+
 def update_access(change):
     load_access()
     return update_state(ACCESS_FILE, [], lambda people: sorted(change(people), key=lambda p: p['slack_id']))
