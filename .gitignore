@@ -12,3 +12,7 @@ runtime/
 sessions/
 access.json
 desktop-*.png
+requests.json
+hq.json
+frontend/build/
+frontend/.react-router/

@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import threading
 from threading import RLock
 from pathlib import Path
 from runtime_tools import ROOT, node_command
@@ -37,7 +38,9 @@ def save_state(filename, value):
     else:
         path = ROOT / filename
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(value, indent=2))
+        temp = path.with_name(path.name + '.tmp' + str(os.getpid()) + '-' + str(threading.get_ident()))
+        temp.write_text(json.dumps(value, indent=2))
+        temp.replace(path)
 
 
 _local_state_lock = RLock()

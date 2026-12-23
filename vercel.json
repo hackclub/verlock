@@ -6,7 +6,7 @@
   "functions": {
     "main.py": {
       "maxDuration": 800,
-      "includeFiles": "{runtime/**,node_modules/**,scripts/**,sandbox/**,static/**}"
+      "includeFiles": "{runtime/**,node_modules/**,scripts/**,sandbox/**,frontend/build/**}"
     }
   }
 }

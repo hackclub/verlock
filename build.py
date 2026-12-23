@@ -43,3 +43,8 @@ for folder in (root / 'node/bin', modules / '.bin'):
     for entry in folder.iterdir():
         if entry.is_symlink() and not entry.exists():
             entry.unlink()
+
+frontend = Path('frontend')
+subprocess.run(['bun', 'install', '--frozen-lockfile'], cwd=frontend, check=True)
+subprocess.run(['bun', 'run', 'build'], cwd=frontend, check=True)
+shutil.rmtree(frontend / 'node_modules', ignore_errors=True)

@@ -13,9 +13,9 @@ The original desktop uses Kasm/XFCE. Do not replace it with code-server. Kasm Wo
 | Layer | Implementation | Main files |
 | --- | --- | --- |
 | Backend | Python 3.12 on Vercel, FastAPI/Starlette, Uvicorn locally, Pydantic models | `main.py`, `pyproject.toml`, `vercel.json` |
-| Frontend | Static HTML, CSS, and browser JavaScript; existing Airlock UI | `static/index.html`, other files in `static/` |
+| Frontend | React Router v7 framework mode as a client-only SPA (`ssr: false`), TypeScript, Vite, plain CSS; existing Airlock look | `frontend/app/routes/`, `frontend/app/components/`, `frontend/app/lib/`, `frontend/app/styles/` |
 | Login | Hack Club Auth OpenID Connect through Authlib; signed Starlette session cookie | `main.py` |
-| Authorization | One persistent allowlist with member/admin roles | `main.py` |
+| Authorization | One persistent allowlist with member/admin roles and optional expiry; self-service access requests approved by HQ | `main.py`, `access_control.py`, `access_requests.py`, `hq.py` |
 | AI and GitHub | Async HTTPX calls to OpenAI-compatible chat completions and GitHub REST; Markdown guides rendered to HTML | `main.py`, `ai_errors.py` |
 | Durable state | Private Vercel Blob through a small Node helper; JSON files for local development | `state_store.py`, `scripts/blob.mjs` |
 | Sandbox provisioning | Async `vercel` Python SDK (`vercel.sandbox.SandboxClient`) with explicit, request-scoped credentials | `vercel_sandbox.py` |
@@ -49,7 +49,7 @@ Use `AI_BASE_URL`, `AI_MODEL`, and `AI_API_KEY` to select OpenRouter or another 
 
 ## State, authentication, and secrets
 
-- Hack Club Auth requests only `openid slack_id`. The production callback is `https://verlock.hackclub.dev/auth`.
+- Hack Club Auth requests `openid slack_id email`. The production callback is `https://verlock.hackclub.dev/auth`.
 - `APP_SECRET`, `HACKCLUB_CLIENT_ID`, and `HACKCLUB_CLIENT_SECRET` configure the signed login session and OAuth client.
 - `ADMIN_USERS` seeds admins only when `access.json` is first created. Afterwards, manage roles in `/admin`; environment changes do not override stored roles. Do not hardcode a person's admin access in application code. Keep at least one admin; both the UI and API enforce this. Roles are rechecked from storage, not trusted from stale login cookies.
 - `BLOB_STORE_ID` connects the private `verlock-state` store using the request's Vercel OIDC token, passed only into the Blob helper subprocess; `BLOB_READ_WRITE_TOKEN` remains a fallback. The canonical `state/access.json` allowlist and session ownership use `state/` Blob paths. Access edits use ETag-based conditional writes and retry conflicts to protect concurrent edits and the last-admin rule. Production must fail when durable storage is missing rather than falling back to ephemeral files.
@@ -59,6 +59,20 @@ Use `AI_BASE_URL`, `AI_MODEL`, and `AI_API_KEY` to select OpenRouter or another 
 - Local Sandbox operations use the saved `vc` login token (or `VERCEL_AUTH_TOKEN`). The SDK credentials always carry the pinned Hack Club team and verlock project IDs.
 - Desktop launch links are session credentials. The link sets a Secure, HttpOnly, SameSite=Lax, one-hour cookie; requests without it receive 403. KasmVNC credentials are injected only into the loopback proxy inside that VM.
 - Never commit or print secrets, launch tokens, `.env*`, registry credentials, or control-plane credentials. Never copy control-plane credentials into review VMs. Keep Sandbox errors redacted.
+
+## Frontend
+
+`frontend/` is its own bun project (separate `package.json` and `bun.lock`; the root `package.json` only carries the runtime Vercel CLI bundle). Routes are declared in `frontend/app/routes.ts`: `/` (launch), `/admin`, `/request-access`, `/approve/:id`. `frontend/app/lib/api.ts` holds the typed fetch helpers (JSON-only writes), `lib/stream.ts` the anchored `[SUCCESS]`/Sandbox line parser. Never use `innerHTML`/`dangerouslySetInnerHTML` with user or server text, and open the launch popup synchronously inside the submit handler.
+
+```sh
+cd frontend
+bun install --frozen-lockfile
+bun run dev        # Vite on :5173, proxies /api, /login, /auth, /logout to the backend on 127.0.0.1:8000
+bun run typecheck
+bun run build      # writes frontend/build/client, which FastAPI serves
+```
+
+FastAPI serves `frontend/build/client/index.html` for the four page routes (same login redirects as before) and `/assets/*` with immutable caching; it answers 503 if the build is missing, so run `bun run build` before starting uvicorn. `build.py` runs the frontend build during the Vercel build and `vercel.json` includes `frontend/build/**` in the function.
 
 ## Dependencies and local commands
 
@@ -109,4 +123,8 @@ Report exactly what was verified. A connected desktop and generated installer do
 
 ## Admin dashboard
 
-`/admin` has two sections: Running sandboxes and People with access. Sandboxes are fetched on demand through the SDK's paginated sandbox query; rows show owner/repository when recorded, start time, expiration, and resources. Do not expose desktop launch tokens in this list. Access management supports adding people by Slack member ID, setting member/admin roles, and removing access. Members can launch sessions; admins also manage access and inspect running sandboxes. The browser enriches people, sandbox owners, and the add-person preview with public Slack profiles from Cachet (`https://cachet.hackclub.com/users/<id>`); treat responses without `type: "user"` as unknown IDs. Keep organization controls out of the UI and APIs.
+`/admin` has four sections: Access requests, Running sandboxes, HQ members, and People with access. Sandboxes are fetched on demand through the SDK's paginated sandbox query; rows show owner/repository when recorded, start time, expiration, and resources. Do not expose desktop launch tokens in this list. Access management supports adding people by Slack member ID with an optional number of days, setting member/admin roles, extending or setting expiry, and removing access. Admins never expire. Members can launch sessions; admins also manage access and inspect running sandboxes. The browser enriches people, sandbox owners, and the add-person preview with public Slack profiles from Cachet (`https://cachet.hackclub.com/users/<id>`); treat responses without `type: "user"` as unknown IDs. Keep organization controls out of the UI and APIs.
+
+## Access requests
+
+Signed-in people without access get a guest session (`session['guest']`, separate from `session['user']`) that only reaches `/request-access`, `/approve/<id>`, and `/api/v1/access/*`. A request names a YSWS program, which must match the public Unified YSWS program list (`ysws_programs.py`), and the Slack member ID of an HQ approver. Requests time out after one day; approval grants `member` for 20 days by default (approver picks 7 to 90). HQ means a Slack ID on the admin-curated HQ list (`state/hq.json`) or a login carrying a verified `@hackclub.com` email; HQ people get access on login without a request. Only the named sponsor, if HQ at decision time (HQ email login no older than 15 minutes), or an admin can decide. Never reveal who is HQ to requesters: the sponsor is typed, not picked, responses are identical whether or not the sponsor is HQ, and the sponsor is only DMed when they are an approver. Slack DMs need `SLACK_BOT_TOKEN`; without it they are skipped and the requester shares the approval link. Requests live in `state/requests.json`; all writes use the existing ETag compare-and-put.
