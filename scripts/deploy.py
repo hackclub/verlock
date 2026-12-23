@@ -17,7 +17,7 @@ if result.returncode:
 try:
     url = json.loads(result.stdout)['deployment']['url']
 except (ValueError, KeyError):
-    urls = re.findall(r'https://verlock-[a-z0-9]+-hackclub\.vercel\.app', result.stdout + result.stderr)
+    urls = re.findall(r'https://verlock-[a-z0-9]+(?:-hackclub\.vercel\.app|\.hackclub\.dev)', result.stdout + result.stderr)
     if not urls:
         raise RuntimeError('Could not identify the completed deployment')
     url = urls[-1]

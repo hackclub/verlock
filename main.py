@@ -179,7 +179,7 @@ oauth.register(
     client_secret=HC_CLIENT_SECRET,
     server_metadata_url='https://auth.hackclub.com/.well-known/openid-configuration',
     client_kwargs={
-        'scope': 'openid slack_id email'
+        'scope': os.environ.get('AUTH_SCOPES', 'openid slack_id')
     }
 )
 
