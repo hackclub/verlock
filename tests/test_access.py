@@ -430,6 +430,10 @@ class Auth(Base):
         self.assertFalse(s['guest']['hq_email'])
         self.assertEqual(c.get('/api/v1/me').status_code, 401)
 
+    @unittest.skipIf('AUTH_SCOPES' in os.environ, 'scope overridden')
+    def test_default_scope_requests_email(self):
+        self.assertEqual(main.oauth.hackclub.client_kwargs['scope'], 'openid slack_id email')
+
     def test_guest_next_and_bad_next(self):
         c, r = self.callback({'slack_id': 'UNEWBIE1'}, {'next': '/approve/req_0123456789abcdef'})
         self.assertEqual(r.headers['location'], '/approve/req_0123456789abcdef')
